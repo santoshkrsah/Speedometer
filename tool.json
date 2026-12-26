@@ -1,0 +1,5 @@
+{
+  "name": "Speedometer",
+  "description": "Your speed with the phone's GPS: max, average, distance and a speed alert.",
+  "icon": "favicon.svg"
+}
