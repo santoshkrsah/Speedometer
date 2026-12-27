@@ -86,8 +86,103 @@ function drawLimit() {
   mark.setAttribute('x1', x1); mark.setAttribute('y1', y1); mark.setAttribute('x2', x2); mark.setAttribute('y2', y2);
 }
 
+// ---- Smooth number ----
+// The shown speed follows the real one on a spring, so it glides instead of jumping. Every digit
+// is a wheel of 0-9 that rolls on its own spring, up when the speed rises and down when it falls.
+const SPRING = { number: 6, wheel: 8 };  // higher follows faster; both settle without overshoot
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+
+function wheels(el) {
+  const box = document.createElement('span'), dash = document.createElement('span'), sr = document.createElement('span');
+  box.className = 'wheels'; box.setAttribute('aria-hidden', 'true');
+  dash.className = 'dash'; dash.textContent = '–';
+  sr.className = 'sr';
+  el.append(box, dash, sr);
+  const cols = [];  // cols[0] is the ones digit
+  const add = () => {
+    const c = document.createElement('span'), strip = document.createElement('span');
+    c.className = 'wheel'; strip.className = 'strip';
+    for (let i = 0; i <= 10; i++) {  // 0 to 9 and a second 0, so 9 rolls on into 0
+      const s = document.createElement('span'); s.style.top = i + 'em'; s.textContent = i % 10; strip.append(s);
+    }
+    c.append(strip); box.prepend(c);
+    cols.push({ el: c, strip, digit: 0, goal: 0, pos: 0, vel: 0, drawn: -1 });
+  };
+  let shown = 0;
+  add();
+  return {
+    set(n, snap) {
+      if (n === shown && !snap) return;
+      const up = n > shown;
+      shown = n;
+      while (cols.length < String(n).length) add();
+      el.classList.toggle('wide', n >= 100);
+      cols.forEach((c, i) => {
+        const d = Math.floor(n / 10 ** i) % 10;
+        c.el.hidden = i > 0 && n < 10 ** i;  // no leading zeros
+        if (snap) { c.digit = c.goal = c.pos = d; c.vel = 0; return; }
+        if (d === c.digit) return;
+        c.goal += up ? (d - c.digit + 10) % 10 : -((c.digit - d + 10) % 10);
+        c.digit = d;
+      });
+    },
+    tick(dt) {
+      const w = SPRING.wheel;
+      for (const c of cols) {
+        c.vel += (w * w * (c.goal - c.pos) - 2 * w * c.vel) * dt;
+        c.pos += c.vel * dt;
+      }
+    },
+    draw() {
+      let busy = false;
+      for (const c of cols) {
+        if (Math.abs(c.goal - c.pos) < 0.001 && Math.abs(c.vel) < 0.01) { c.pos = c.goal; c.vel = 0; } else busy = true;
+        const off = ((c.pos % 10) + 10) % 10;
+        if (Math.abs(off - c.drawn) > 0.001) { c.strip.style.transform = `translateY(${-off}em)`; c.drawn = off; }
+      }
+      return busy;
+    },
+    value(text) { el.dataset.value = text; sr.textContent = text === '–' ? '' : text; },
+  };
+}
+
+const smooth = { target: 0, x: 0, vel: 0, last: 0, frame: 0, rolls: [wheels($('speed')), wheels($('hudSpeed'))] };
+
+function glide(target, snap) {
+  smooth.target = target;
+  if (snap || calm.matches) { smooth.x = target; smooth.vel = 0; snap = true; }
+  if (snap) { paint(true); return; }
+  if (!smooth.frame) { smooth.last = performance.now(); smooth.frame = requestAnimationFrame(step); }
+}
+
+function step(now) {
+  smooth.frame = 0;
+  let left = Math.min(1, (now - smooth.last) / 1000);  // a hidden tab pauses frames; do not jump far
+  smooth.last = now;
+  const w = SPRING.number;
+  while (left > 0) {
+    const dt = Math.min(0.016, left);
+    smooth.vel += (w * w * (smooth.target - smooth.x) - 2 * w * smooth.vel) * dt;
+    smooth.x += smooth.vel * dt;
+    for (const r of smooth.rolls) r.tick(dt);
+    left -= dt;
+  }
+  const settled = Math.abs(smooth.target - smooth.x) < 0.01 && Math.abs(smooth.vel) < 0.01;
+  if (settled) { smooth.x = smooth.target; smooth.vel = 0; }
+  if (paint(false) || !settled) smooth.frame = requestAnimationFrame(step);
+}
+
+// Draws the shown speed on the arc and the wheels; true while a wheel is still rolling.
+function paint(snap) {
+  const n = Math.max(0, Math.round(smooth.x));
+  let busy = false;
+  for (const r of smooth.rolls) { r.set(n, snap); busy = r.draw() || busy; }
+  $('arc').style.strokeDasharray = `${Math.max(0, Math.min(100, smooth.x / dialMax * 100))} 100`;
+  return busy;
+}
+
 // ---- Showing the numbers ----
-function showSpeed() {
+function showSpeed(snap) {
   // No news for a while: phones often stop sending while you stand still, so that is 0.
   // No news while moving means the signal is lost (a tunnel, for example).
   const quiet = watch !== null && lastFix > 0 && performance.now() - lastFix > GPS.lost;
@@ -98,9 +193,8 @@ function showSpeed() {
   let max = u.dial;
   while (v > max) max *= 2;
   drawDial(max);
-  $('speed').textContent = stale ? '–' : v;
-  $('hudSpeed').textContent = stale ? '–' : v;
-  $('arc').style.strokeDasharray = `${stale ? 0 : Math.min(100, v / max * 100)} 100`;
+  for (const r of smooth.rolls) r.value(stale ? '–' : String(v));
+  glide(stale ? 0 : speed * u.perMs, snap === true);
   $('meter').classList.toggle('stale', stale);
   $('hud').classList.toggle('stale', stale);
   checkLimit(stale ? 0 : v);
@@ -128,7 +222,7 @@ function showUnit() {
   $('distUnit').textContent = u.dist;
   $('limit').value = state.limits[state.unit];
   dialMax = 0;
-  showSpeed(); showTrip();
+  showSpeed(true); showTrip();  // a new unit shows its number at once, without rolling
 }
 
 function gps(kind, text) {
