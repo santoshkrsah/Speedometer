@@ -146,11 +146,11 @@ function wheels(el) {
   };
 }
 
-const smooth = { target: 0, x: 0, vel: 0, last: 0, frame: 0, rolls: [wheels($('speed')), wheels($('hudSpeed'))] };
+const smooth = { target: 0, x: 0, vel: 0, scale: 0, scaleVel: 0, last: 0, frame: 0, rolls: [wheels($('speed')), wheels($('hudSpeed'))] };
 
 function glide(target, snap) {
   smooth.target = target;
-  if (snap || calm.matches) { smooth.x = target; smooth.vel = 0; snap = true; }
+  if (snap || calm.matches || !smooth.scale) { smooth.x = target; smooth.vel = 0; smooth.scale = dialMax; smooth.scaleVel = 0; snap = true; }
   if (snap) { paint(true); return; }
   if (!smooth.frame) { smooth.last = performance.now(); smooth.frame = requestAnimationFrame(step); }
 }
@@ -164,11 +164,14 @@ function step(now) {
     const dt = Math.min(0.016, left);
     smooth.vel += (w * w * (smooth.target - smooth.x) - 2 * w * smooth.vel) * dt;
     smooth.x += smooth.vel * dt;
+    // a new dial (200 to 400) glides too, so the arc moves to its new place instead of jumping
+    smooth.scaleVel += (w * w * (dialMax - smooth.scale) - 2 * w * smooth.scaleVel) * dt;
+    smooth.scale += smooth.scaleVel * dt;
     for (const r of smooth.rolls) r.tick(dt);
     left -= dt;
   }
-  const settled = Math.abs(smooth.target - smooth.x) < 0.01 && Math.abs(smooth.vel) < 0.01;
-  if (settled) { smooth.x = smooth.target; smooth.vel = 0; }
+  const settled = Math.abs(smooth.target - smooth.x) < 0.01 && Math.abs(smooth.vel) < 0.01 && Math.abs(dialMax - smooth.scale) < 0.05;
+  if (settled) { smooth.x = smooth.target; smooth.vel = 0; smooth.scale = dialMax; smooth.scaleVel = 0; }
   if (paint(false) || !settled) smooth.frame = requestAnimationFrame(step);
 }
 
@@ -177,7 +180,7 @@ function paint(snap) {
   const n = Math.max(0, Math.round(smooth.x));
   let busy = false;
   for (const r of smooth.rolls) { r.set(n, snap); busy = r.draw() || busy; }
-  $('arc').style.strokeDasharray = `${Math.max(0, Math.min(100, smooth.x / dialMax * 100))} 100`;
+  $('arc').style.strokeDasharray = `${Math.max(0, Math.min(100, smooth.x / smooth.scale * 100))} 100`;
   return busy;
 }
 
@@ -190,8 +193,11 @@ function showSpeed(snap) {
   const stale = quiet && speed > 0;
   if (stale && $('gps').className !== 'look') gps('look', 'GPS signal lost. Waiting for it…');
   const u = unit(), v = show(speed);
-  let max = u.dial;
+  // Over the dial's top (200 km/h) the dial doubles. It goes back only below 90% of the smaller
+  // top (180), so a speed around 200 does not make it switch back and forth.
+  let max = Math.max(u.dial, dialMax);
   while (v > max) max *= 2;
+  while (max > u.dial && v < max / 2 * 0.9) max /= 2;
   drawDial(max);
   for (const r of smooth.rolls) r.value(stale ? '–' : String(v));
   glide(stale ? 0 : speed * u.perMs, snap === true);
