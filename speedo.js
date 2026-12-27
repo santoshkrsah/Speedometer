@@ -25,7 +25,7 @@ const state = {
   unit: UNITS[saved.unit] ? saved.unit : 'kmh',
   limits: { kmh: 80, mph: 50, kn: 20, ...saved.limits },
   alertOn: saved.alertOn === true,
-  mirror: saved.mirror !== false,
+  mirror: saved.mirror === true,   // off at first; the HUD remembers the last choice
   trip: { max: 0, dist: 0, moving: 0, time: 0, ...saved.trip },
 };
 // The trip time includes the part since Start, so closing the page keeps it.
