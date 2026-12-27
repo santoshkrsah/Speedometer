@@ -12,7 +12,8 @@ const GPS = {
   good: 15,       // accuracy in metres up to which the signal is called good
   fair: 50,       // up to this it is still used for distance and top speed
   still: 0.6,     // m/s; below this (about 2 km/h) you are standing still
-  lost: 6000,     // ms without a new reading before the speed is shown as lost
+  lost: 6000,     // ms without a new reading before the speed counts as lost (or 0 when slow)
+  moving: 2,      // m/s; without readings, a last speed under this (about 7 km/h) becomes 0
   gap: 10000,     // ms; a longer break (screen was off) is not counted
   jump: 150,      // m/s; a position that moves faster than this is a GPS jump
 };
@@ -27,7 +28,8 @@ const state = {
   mirror: saved.mirror !== false,
   trip: { max: 0, dist: 0, moving: 0, time: 0, ...saved.trip },
 };
-const save = () => { try { localStorage.setItem('speedo', JSON.stringify(state)); } catch {} };
+// The trip time includes the part since Start, so closing the page keeps it.
+const save = () => { try { localStorage.setItem('speedo', JSON.stringify({ ...state, trip: { ...state.trip, time: tripTime() } })); } catch {} };
 
 let watch = null;       // id from watchPosition while running
 let speed = 0;          // current speed in m/s
@@ -86,7 +88,13 @@ function drawLimit() {
 
 // ---- Showing the numbers ----
 function showSpeed() {
-  const u = unit(), v = show(speed), stale = watch !== null && lastFix && performance.now() - lastFix > GPS.lost;
+  // No news for a while: phones often stop sending while you stand still, so that is 0.
+  // No news while moving means the signal is lost (a tunnel, for example).
+  const quiet = watch !== null && lastFix > 0 && performance.now() - lastFix > GPS.lost;
+  if (quiet && speed < GPS.moving) speed = 0;
+  const stale = quiet && speed > 0;
+  if (stale && $('gps').className !== 'look') gps('look', 'GPS signal lost. Waiting for it…');
+  const u = unit(), v = show(speed);
   let max = u.dial;
   while (v > max) max *= 2;
   drawDial(max);
@@ -162,7 +170,7 @@ function onFix(p) {
     if (!anchor || gapped) anchor = cur;
   } else if (v > 0) {
     const d = distance(anchor, cur), secs = (cur.t - prev.t) / 1000;
-    if (d / Math.max(secs, 1) <= GPS.jump) {
+    if (d / Math.max((cur.t - anchor.t) / 1000, 1) <= GPS.jump) {
       state.trip.dist += d;
       state.trip.moving += Math.min(Math.max(secs, 0), 5);
       state.trip.max = Math.max(state.trip.max, v);
@@ -182,6 +190,8 @@ function onError(e) {
       <li><b>iPhone:</b> Settings › Privacy &amp; Security › Location Services: turn it on. Then Safari Websites (or your browser): While Using the App, with Precise Location on.</li>
       <li><b>Android:</b> tap the icon left of the address › Permissions › Location › Allow. Also check that Location is on in the quick settings.</li></ol>
       Then tap <b>Start</b> again.`);
+  } else if (lastFix > 0) {
+    // A short gap after a good reading: showSpeed decides between standing still and lost.
   } else if (e.code === 2) {
     gps('look', 'No GPS signal yet');
     message('No GPS signal yet. Check that Location is on in the phone settings, and go near a window or outside.');
@@ -200,7 +210,7 @@ function start() {
   anchor = prev = null; recent = []; lastFix = 0; speed = 0;
   watch = navigator.geolocation.watchPosition(onFix, onError, { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
   runStart = Date.now();
-  ticker = setInterval(() => { showTrip(); showSpeed(); }, 1000);
+  ticker = setInterval(() => { showTrip(); showSpeed(); save(); }, 1000);
   keepAwake();
   $('start').textContent = 'Stop';
   $('start').classList.add('stop');
@@ -223,10 +233,11 @@ function stop() {
 }
 
 async function keepAwake() {
-  if (!('wakeLock' in navigator) || watch === null || document.visibilityState !== 'visible') return;
-  try { lock = await navigator.wakeLock.request('screen'); } catch {}
+  if (!('wakeLock' in navigator) || watch === null || document.visibilityState !== 'visible' || (lock && !lock.released)) return;
+  try { lock = await navigator.wakeLock.request('screen'); if (watch === null) { lock.release(); lock = null; } } catch {}
 }
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') keepAwake(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') keepAwake(); else save(); });
+addEventListener('pagehide', save);
 
 // ---- Speed alert ----
 function unlockSound() {
@@ -284,9 +295,9 @@ function openHud() {
   $('hudMirror').textContent = `Mirror: ${state.mirror ? 'on' : 'off'}`;
   $('hudHint').style.opacity = 1;
   setTimeout(() => { $('hudHint').style.opacity = 0; }, 6000);
-  hud.requestFullscreen?.().catch(() => {});
+  try { hud.requestFullscreen?.()?.catch(() => {}); } catch {}
   $('hudClose').focus();
-  keepAwake();
+  if (watch === null) start(); else keepAwake();
 }
 
 function closeHud() {
