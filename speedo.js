@@ -14,9 +14,14 @@ const GPS = {
   still: 0.6,     // m/s; below this (about 2 km/h) you are standing still
   lost: 6000,     // ms without a new reading before the speed counts as lost (or 0 when slow)
   moving: 2,      // m/s; without readings, a last speed under this (about 7 km/h) becomes 0
+  sure: 3,        // m/s; a slower speed (about 11 km/h) counts only when the position really moved
+  drift: 5,       // m; ...more than this, and more than the GPS accuracy, within the last 5 seconds
   gap: 10000,     // ms; a longer break (screen was off) is not counted
   jump: 150,      // m/s; a position that moves faster than this is a GPS jump
 };
+// Steps: carried while walking, a phone shakes with every step; held still in the hand it hardly
+// does. The size of the acceleration is used, so turning or tilting the phone does not count.
+const STEPS = { window: 2000, shake: 0.6 };  // ms of motion looked at; m/s² of shake (RMS) that means steps
 const BEEP_EVERY = 8000; // ms between beeps while you stay over the limit
 
 const $ = id => document.getElementById(id);
@@ -40,6 +45,8 @@ let lastFix = 0;        // performance.now() of the last reading
 let runStart = 0;       // Date.now() when the trip timer last started
 let over = false, lastBeep = 0;
 let lock = null, audio = null, ticker = null;
+let motion = [];        // [time, size of acceleration] of the last STEPS.window ms
+let listening = false;
 
 const unit = () => UNITS[state.unit];
 const show = ms => Math.round(ms * unit().perMs);
@@ -263,6 +270,13 @@ function onFix(p) {
     if (secs > 0 && moved > (first.acc + cur.acc) / 2) v = moved / secs;
   }
   if (v < GPS.still) v = 0;
+  // A phone held still in the hand can report up to about 10 km/h from small GPS errors (on a
+  // table its motion sensors tell it that it is still). A slow speed counts when the phone shakes
+  // with steps, or when the position has moved further than those errors in the last few seconds.
+  if (v > 0 && v < GPS.sure && !walking()) {
+    const first = recent[0];
+    if (recent.length < 2 || distance(first, cur) <= Math.max(GPS.drift, (first.acc + cur.acc) / 2)) v = 0;
+  }
   if (v > GPS.jump) v = speed;
 
   // Distance and top speed only count good enough readings.
@@ -280,6 +294,29 @@ function onFix(p) {
   prev = cur;
   speed = v;
   showSpeed(); showTrip(); save();
+}
+
+function onMotion(e) {
+  const a = e.accelerationIncludingGravity;
+  if (!a || a.x === null || a.x === undefined) return;
+  const now = performance.now();
+  motion.push([now, Math.hypot(a.x, a.y, a.z)]);
+  while (motion.length && now - motion[0][0] > STEPS.window) motion.shift();
+}
+
+function walking() {
+  if (motion.length < 10 || performance.now() - motion[motion.length - 1][0] > 500) return false;
+  const mean = motion.reduce((s, m) => s + m[1], 0) / motion.length;
+  return Math.sqrt(motion.reduce((s, m) => s + (m[1] - mean) ** 2, 0) / motion.length) > STEPS.shake;
+}
+
+// Motion sensor for the steps. iPhones ask first (only allowed right after a tap); without it
+// walking still shows, a few seconds later, once the position has moved.
+function listenMotion() {
+  if (listening || !('DeviceMotionEvent' in window)) return;
+  const on = () => { addEventListener('devicemotion', onMotion); listening = true; };
+  if (typeof DeviceMotionEvent.requestPermission === 'function') DeviceMotionEvent.requestPermission().then(r => { if (r === 'granted') on(); }).catch(() => {});
+  else on();
 }
 
 function onError(e) {
@@ -309,6 +346,7 @@ function start() {
   gps('look', 'Looking for GPS…');
   anchor = prev = null; recent = []; lastFix = 0; speed = 0;
   watch = navigator.geolocation.watchPosition(onFix, onError, { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
+  listenMotion();
   runStart = Date.now();
   ticker = setInterval(() => { showTrip(); showSpeed(); save(); }, 1000);
   keepAwake();
@@ -321,6 +359,7 @@ function start() {
 function stop() {
   if (watch !== null) navigator.geolocation.clearWatch(watch);
   watch = null;
+  if (listening) { removeEventListener('devicemotion', onMotion); listening = false; motion = []; }
   if (runStart) state.trip.time += Date.now() - runStart;
   runStart = 0;
   clearInterval(ticker);
