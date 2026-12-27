@@ -22,6 +22,8 @@
   :root[data-theme="dark"] { --bg:#111113; --card:#1a1b1e; --ink:#ededf0; --muted:#a3a6ae; --line:#2e3035; --brand:#5b63e0; --on-brand:#fff; --accent:#9ea8ff; --soft:#25273a; --ok:#4cc38a; --warn:#f5b83d; --bad:#f87171; --bad-tint:#3d1f22; }
   * { box-sizing:border-box; }
   [hidden] { display:none !important; }
+  /* Quick taps on + and − must not zoom the page (iPhone Safari zooms on a double tap); pinch zoom still works. */
+  html { touch-action:manipulation; }
   body { margin:0; font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif; background:var(--bg); color:var(--ink); }
   header, main { max-width:1280px; margin:0 auto; padding-inline:16px; }
   header { display:flex; justify-content:space-between; align-items:center; gap:12px; padding-top:12px; padding-bottom:12px; font-weight:700; font-size:18px; }
@@ -53,8 +55,9 @@
   .readout { position:absolute; left:0; right:0; top:27cqw; line-height:1; pointer-events:none; }
   /* The number fills the dial: big up to 99, a little smaller from 100 so it stays clear of the 40 and 160
      labels (speedo.js sets .wide). The margin keeps its middle and the unit below it in the same place. */
-  #speed { display:block; height:1em; font-size:33cqw; font-weight:800; font-variant-numeric:tabular-nums; transition:font-size .3s, margin .3s; }
-  #speed.wide { font-size:24cqw; margin:4.5cqw 0; }
+  /* --fit (speedo.js) shrinks the number in a font with wide digits, such as an iPhone's, so it takes the same room. */
+  #speed { display:block; height:1em; font-size:calc(33cqw * var(--fit,1)); margin:calc((33cqw - 33cqw * var(--fit,1)) / 2) 0; font-weight:800; font-variant-numeric:tabular-nums; transition:font-size .3s, margin .3s; }
+  #speed.wide { font-size:calc(24cqw * var(--fit,1)); margin:calc((33cqw - 24cqw * var(--fit,1)) / 2) 0; }
   #unitLabel { display:block; margin-top:2px; color:var(--muted); font-size:15px; }
   .over #speed, .over #unitLabel { color:var(--bad); }
   .over #arc { stroke:var(--bad); }
@@ -68,11 +71,11 @@
   /* Rolling digits: each digit is a strip of 0-9 that rolls like the wheel of a car's meter (speedo.js).
      The top and bottom edges fade, so a digit comes in and goes out softly. */
   .wheels { display:inline-flex; justify-content:center; height:1em; overflow:hidden; vertical-align:top; }
-  .wheel { position:relative; display:block; width:.58em; height:1em; overflow:hidden;
+  .wheel { position:relative; display:block; width:var(--digit,.6em); height:1em; overflow:hidden;
     -webkit-mask-image:linear-gradient(transparent, #000 12%, #000 90%, transparent); mask-image:linear-gradient(transparent, #000 12%, #000 90%, transparent); }
   .wheel[hidden] { display:none; }
   .strip { position:absolute; inset:0; will-change:transform; }
-  .strip span { position:absolute; left:0; right:0; height:1em; text-align:center; }
+  .strip span { position:absolute; left:0; right:0; height:1em; text-align:center; letter-spacing:0; }
   .dash { display:none; }
   .stale .wheels { display:none; } .stale .dash { display:inline; }
   .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
@@ -202,6 +205,6 @@
   <div id="hudFace"><span id="hudSpeed" data-value="0"></span><span id="hudUnit">km/h</span></div>
   <p id="hudHint">For the windshield: turn Mirror on and lay the phone flat on the dashboard, top towards you.</p>
 </div>
-<script src="speedo.js?v=6"></script>
+<script src="speedo.js?v=7"></script>
 </body>
 </html>

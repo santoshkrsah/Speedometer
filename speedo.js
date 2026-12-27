@@ -105,6 +105,19 @@ function wheels(el) {
   dash.className = 'dash'; dash.textContent = '–';
   sr.className = 'sr';
   el.append(box, dash, sr);
+  // Each wheel is as wide as the widest digit in the phone's own font: an iPhone's is wider than
+  // Android's, and a fixed width cut the digits there.
+  const cs = getComputedStyle(el), probe = document.createElement('span');
+  probe.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap;font-size:100px;letter-spacing:0;font-variant-numeric:tabular-nums';
+  probe.style.fontFamily = cs.fontFamily; probe.style.fontWeight = cs.fontWeight;
+  document.body.append(probe);
+  let widest = 0;
+  for (let d = 0; d <= 9; d++) { probe.textContent = d; widest = Math.max(widest, probe.getBoundingClientRect().width); }
+  probe.remove();
+  if (widest > 0) {
+    el.style.setProperty('--digit', (widest / 100 + 0.02).toFixed(3) + 'em');
+    el.style.setProperty('--fit', Math.min(1, 0.6 / (widest / 100 + 0.02)).toFixed(3));  // the dial was laid out for .6em digits
+  }
   const cols = [];  // cols[0] is the ones digit
   const add = () => {
     const c = document.createElement('span'), strip = document.createElement('span');
