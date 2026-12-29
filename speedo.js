@@ -27,15 +27,19 @@ const BEEP_EVERY = 8000; // ms between beeps while you stay over the limit
 
 const $ = id => document.getElementById(id);
 const saved = (() => { try { return JSON.parse(localStorage.getItem('speedo')) || {}; } catch { return {}; } })();
+// true when the page was opened by a refresh, not by a link, a card, the back button or a new visit
+const reloaded = (() => { try { return performance.getEntriesByType('navigation')[0]?.type === 'reload'; } catch { return false; } })();
 const state = {
   unit: UNITS[saved.unit] ? saved.unit : 'kmh',
   limits: { kmh: 80, mph: 50, kn: 20, ...saved.limits },
   alertOn: saved.alertOn === true,
   mirror: saved.mirror === true,   // off at first; the HUD remembers the last choice
   trip: { max: 0, dist: 0, moving: 0, time: 0, ...saved.trip },
-  // the 3D ride under the dial, and what you ride; it is off until the person turns it on (chosen)
-  ride: { pick: 'car', ...saved.ride, on: saved.ride?.chosen === true && saved.ride.on === true },
+  // the 3D ride under the dial, and what you ride. It is off on every new visit; only a refresh
+  // keeps it as it was (the owner asked for this, December 2026)
+  ride: { pick: 'car', ...saved.ride, on: reloaded && saved.ride?.on === true },
 };
+delete state.ride.chosen;  // left over from the earlier rule
 // The trip time includes the part since Start, so closing the page keeps it.
 const save = () => { try { localStorage.setItem('speedo', JSON.stringify({ ...state, trip: { ...state.trip, time: tripTime() } })); } catch {} };
 
@@ -512,7 +516,7 @@ $('testSound').addEventListener('click', () => { unlockSound(); setTimeout(beep,
 $('hudOpen').addEventListener('click', openHud);
 $('hudClose').addEventListener('click', closeHud);
 $('hudMirror').addEventListener('click', () => { state.mirror = !state.mirror; save(); openHud(); });
-$('rideOn').addEventListener('click', () => { state.ride.on = !state.ride.on; state.ride.chosen = true; save(); showRide(); });
+$('rideOn').addEventListener('click', () => { state.ride.on = !state.ride.on; save(); showRide(); });
 document.querySelectorAll('[data-ride]').forEach(b => b.addEventListener('click', () => { state.ride.pick = b.dataset.ride; save(); showRide(); }));
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('hud').hidden) closeHud(); });
 document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && !$('hud').hidden) closeHud(); });
@@ -520,3 +524,6 @@ document.addEventListener('fullscreenchange', () => { if (!document.fullscreenEl
 showAlert();
 showUnit();
 showRide();
+save();  // so a refresh after a new visit finds the ride off, as the person saw it
+// The back button can bring the page back from memory just as it was; that is a new visit too.
+window.addEventListener('pageshow', e => { if (e.persisted && state.ride.on) { state.ride.on = false; save(); showRide(); } });
