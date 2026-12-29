@@ -22,6 +22,8 @@ The page on a computer, with sample numbers.
 | --- | --- |
 | `index.html` | The page and its styles |
 | `speedo.js` | GPS readings, trip numbers, speed alert and HUD |
+| `ride.js` | The 3D ride under the dial: walker, bike, car, bus, train and plane (own designs) |
+| `three.js` | three.js r160 (MIT, `LICENSE-three.txt`), wrapped as a plain script that sets `window.THREE` |
 | `favicon.svg` | Icon for the tab and the home page card |
 | `tool.json` | Name and description for the Jugaad Box home page |
 
@@ -39,3 +41,6 @@ The page on a computer, with sample numbers.
 - The screen is kept on with the Screen Wake Lock API where the browser has it.
 - Needs an `https` page: browsers give no location to plain `http`.
 - The dark/light button and footer come from `../theme.js` in the Jugaad Box repo.
+- The 3D ride is drawn with [three.js](https://threejs.org) (MIT licence, in
+  `LICENSE-three.txt`). The figures and vehicles are our own, made in code. It
+  stops drawing while it is off the screen, under the HUD or switched off.

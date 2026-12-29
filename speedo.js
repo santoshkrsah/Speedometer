@@ -18,6 +18,7 @@ const GPS = {
   drift: 5,       // m; ...more than this, and more than the GPS accuracy, within the last 5 seconds
   gap: 10000,     // ms; a longer break (screen was off) is not counted
   jump: 150,      // m/s; a position that moves faster than this is a GPS jump
+  fastest: 350,   // m/s (1260 km/h); the phone's own speed counts up to this, so a plane shows its real speed
 };
 // Steps: carried while walking, a phone shakes with every step; held still in the hand it hardly
 // does. The size of the acceleration is used, so turning or tilting the phone does not count.
@@ -32,6 +33,7 @@ const state = {
   alertOn: saved.alertOn === true,
   mirror: saved.mirror === true,   // off at first; the HUD remembers the last choice
   trip: { max: 0, dist: 0, moving: 0, time: 0, ...saved.trip },
+  ride: { on: true, pick: 'car', ...saved.ride },   // the 3D ride under the dial, and what you ride
 };
 // The trip time includes the part since Start, so closing the page keeps it.
 const save = () => { try { localStorage.setItem('speedo', JSON.stringify({ ...state, trip: { ...state.trip, time: tripTime() } })); } catch {} };
@@ -224,6 +226,7 @@ function showSpeed(snap) {
   $('meter').classList.toggle('stale', stale);
   $('hud').classList.toggle('stale', stale);
   checkLimit(stale ? 0 : v);
+  ride?.feed(stale || watch === null ? 0 : speed, walking(), motionWorks());
 }
 
 function showTrip() {
@@ -276,8 +279,8 @@ function onFix(p) {
   // Speed: the phone's own value if it gives one, else worked out from the last few seconds.
   recent = recent.filter(r => cur.t - r.t <= 5000 && !gapped);
   recent.push(cur);
-  let v = 0;
-  if (c.speed !== null && c.speed !== undefined && !Number.isNaN(c.speed) && c.speed >= 0) v = c.speed;
+  let v = 0, own = false;   // own: the phone's own speed value
+  if (c.speed !== null && c.speed !== undefined && !Number.isNaN(c.speed) && c.speed >= 0) { v = c.speed; own = true; }
   else if (recent.length > 1) {
     const first = recent[0], moved = distance(first, cur), secs = (cur.t - first.t) / 1000;
     if (secs > 0 && moved > (first.acc + cur.acc) / 2) v = moved / secs;
@@ -290,14 +293,17 @@ function onFix(p) {
     const first = recent[0];
     if (recent.length < 2 || distance(first, cur) <= Math.max(GPS.drift, (first.acc + cur.acc) / 2)) v = 0;
   }
-  if (v > GPS.jump) v = speed;
+  // A speed worked out from positions over 540 km/h is a GPS jump. The phone's own value comes from
+  // the satellite signal itself, not from positions, so it is believed up to an airliner's speed.
+  if (v > (own ? GPS.fastest : GPS.jump)) v = speed;
+  const fastest = Math.max(GPS.jump, own ? v * 1.5 : 0);   // how fast a position may move and still count
 
   // Distance and top speed only count good enough readings.
   if (!anchor || gapped || c.accuracy > GPS.fair) {
     if (!anchor || gapped) anchor = cur;
   } else if (v > 0) {
     const d = distance(anchor, cur), secs = (cur.t - prev.t) / 1000;
-    if (d / Math.max((cur.t - anchor.t) / 1000, 1) <= GPS.jump) {
+    if (d / Math.max((cur.t - anchor.t) / 1000, 1) <= fastest) {
       state.trip.dist += d;
       state.trip.moving += Math.min(Math.max(secs, 0), 5);
       state.trip.max = Math.max(state.trip.max, v);
@@ -322,6 +328,9 @@ function walking() {
   const mean = motion.reduce((s, m) => s + m[1], 0) / motion.length;
   return Math.sqrt(motion.reduce((s, m) => s + (m[1] - mean) ** 2, 0) / motion.length) > STEPS.shake;
 }
+
+// The motion sensor is sending (a computer, or an iPhone without Motion access, sends nothing).
+const motionWorks = () => listening && motion.length > 0 && performance.now() - motion[motion.length - 1][0] < 1000;
 
 // Motion sensor for the steps. iPhones ask first (only allowed right after a tap); without it
 // walking still shows, a few seconds later, once the position has moved.
@@ -449,13 +458,40 @@ function openHud() {
   setTimeout(() => { $('hudHint').style.opacity = 0; }, 6000);
   try { hud.requestFullscreen?.()?.catch(() => {}); } catch {}
   $('hudClose').focus();
+  ride?.hold('hud', true);
   if (watch === null) start(); else keepAwake();
 }
 
 function closeHud() {
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   $('hud').hidden = true;
+  ride?.hold('hud', false);
   $('hudOpen').focus();
+}
+
+// ---- 3D ride ----
+// ride.js draws it; it is made the first time it is on, and stops drawing while it is off,
+// out of view or under the HUD. Without WebGL it says so and the rest works as before.
+let ride = null;
+function showRide() {
+  const on = state.ride.on;
+  $('rideOn').setAttribute('aria-checked', on);
+  $('rideBox').hidden = !on;
+  $('rideNote').hidden = on;
+  document.querySelectorAll('[data-ride]').forEach(b => b.setAttribute('aria-pressed', b.dataset.ride === state.ride.pick));
+  if (on && !ride) {
+    $('rideHint').hidden = state.ride.turned === true;
+    const turned = () => { if (state.ride.turned) return; state.ride.turned = true; save(); $('rideHint').classList.add('gone'); };
+    try { ride = window.Ride($('stage'), $('rideCaption'), { onTurn: turned }); } catch {
+      $('rideBox').hidden = true; $('rideNote').hidden = false;
+      $('rideNote').textContent = 'This browser cannot show 3D (WebGL is off). The speed works the same.';
+      return;
+    }
+    showSpeed();
+  }
+  if (!ride) return;
+  ride.pick(state.ride.pick);
+  ride.hold('off', !on);
 }
 
 // ---- Buttons ----
@@ -475,8 +511,11 @@ $('testSound').addEventListener('click', () => { unlockSound(); setTimeout(beep,
 $('hudOpen').addEventListener('click', openHud);
 $('hudClose').addEventListener('click', closeHud);
 $('hudMirror').addEventListener('click', () => { state.mirror = !state.mirror; save(); openHud(); });
+$('rideOn').addEventListener('click', () => { state.ride.on = !state.ride.on; save(); showRide(); });
+document.querySelectorAll('[data-ride]').forEach(b => b.addEventListener('click', () => { state.ride.pick = b.dataset.ride; save(); showRide(); }));
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('hud').hidden) closeHud(); });
 document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && !$('hud').hidden) closeHud(); });
 
 showAlert();
 showUnit();
+showRide();
