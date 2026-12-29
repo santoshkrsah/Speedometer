@@ -1,5 +1,7 @@
 # Speedometer
 
+**Live (test site):** <https://tools.infy.click/Speedometer/>
+
 GPS speedometer that runs in the browser: live speed, top speed, average while
 moving, distance, trip time, a speed alert and a mirrored HUD view for the
 windshield. Part of [Jugaad Box](https://github.com/santoshkrsah/Jugaad-Box).
