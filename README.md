@@ -23,6 +23,7 @@ The page on a computer, with sample numbers.
 | `index.html` | The page and its styles |
 | `speedo.js` | GPS readings, trip numbers, speed alert and HUD |
 | `ride.js` | The 3D ride under the dial: walker, bike, car, bus, train and plane (own designs) |
+| `man/` | The person for standing, walking and jogging: videos from 8 sides and photos for turning, dark and light (rendered in Blender) |
 | `three.js` | three.js r160 (MIT, `LICENSE-three.txt`), wrapped as a plain script that sets `window.THREE` |
 | `favicon.svg` | Icon for the tab and the home page card |
 | `tool.json` | Name and description for the Jugaad Box home page |
@@ -44,3 +45,7 @@ The page on a computer, with sample numbers.
 - The 3D ride is drawn with [three.js](https://threejs.org) (MIT licence, in
   `LICENSE-three.txt`). The figures and vehicles are our own, made in code. It
   stops drawing while it is off the screen, under the HUD or switched off.
+- The person on film is made with [MakeHuman](https://static.makehumancommunity.org) and moves
+  from Quaternius's [Universal Animation Library](https://quaternius.com), both CC0 (see
+  `LICENSE-man.txt`), and rendered in Blender. Until a video loads, or without internet, the
+  drawn walker shows instead.

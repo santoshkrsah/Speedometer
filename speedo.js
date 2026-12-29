@@ -33,7 +33,8 @@ const state = {
   alertOn: saved.alertOn === true,
   mirror: saved.mirror === true,   // off at first; the HUD remembers the last choice
   trip: { max: 0, dist: 0, moving: 0, time: 0, ...saved.trip },
-  ride: { on: true, pick: 'car', ...saved.ride },   // the 3D ride under the dial, and what you ride
+  // the 3D ride under the dial, and what you ride; it is off until the person turns it on (chosen)
+  ride: { pick: 'car', ...saved.ride, on: saved.ride?.chosen === true && saved.ride.on === true },
 };
 // The trip time includes the part since Start, so closing the page keeps it.
 const save = () => { try { localStorage.setItem('speedo', JSON.stringify({ ...state, trip: { ...state.trip, time: tripTime() } })); } catch {} };
@@ -511,7 +512,7 @@ $('testSound').addEventListener('click', () => { unlockSound(); setTimeout(beep,
 $('hudOpen').addEventListener('click', openHud);
 $('hudClose').addEventListener('click', closeHud);
 $('hudMirror').addEventListener('click', () => { state.mirror = !state.mirror; save(); openHud(); });
-$('rideOn').addEventListener('click', () => { state.ride.on = !state.ride.on; save(); showRide(); });
+$('rideOn').addEventListener('click', () => { state.ride.on = !state.ride.on; state.ride.chosen = true; save(); showRide(); });
 document.querySelectorAll('[data-ride]').forEach(b => b.addEventListener('click', () => { state.ride.pick = b.dataset.ride; save(); showRide(); }));
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('hud').hidden) closeHud(); });
 document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && !$('hud').hidden) closeHud(); });

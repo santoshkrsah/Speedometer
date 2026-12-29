@@ -1,0 +1,13 @@
+The videos and photos in man/ show a person rendered in Blender for this tool.
+
+The person (body, skin, hair, eyes, T-shirt and jeans, shoes) comes from the MakeHuman
+system assets, and the standing, walking and jogging moves come from the Universal Animation
+Library by Quaternius. Both are released under CC0 1.0 Universal (public domain dedication):
+https://creativecommons.org/publicdomain/zero/1.0/
+
+  MakeHuman system assets: https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html
+  MakeHuman licence notes: https://static.makehumancommunity.org/about/license.html
+  Quaternius: https://quaternius.com
+
+The MakeHuman logo on the T-shirt was removed. MPFB (the MakeHuman add-on for Blender, GPL) was
+used only as a tool to build the person; none of its code is in this repo.

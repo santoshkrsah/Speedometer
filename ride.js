@@ -3,6 +3,7 @@
 // own designs drawn with three.js (MIT, LICENSE-three.txt). speedo.js makes it with Ride(stage,
 // caption) and feeds it the speed; this file only draws. Walking and flying are found by
 // themselves; bike, car, bus or train is what the person picked (GPS cannot tell them apart).
+// The walking person is shown on film (videos rendered in Blender, man/) once it loads; see 'The person on film'.
 window.Ride = function (stage, caption, opts = {}) {
 const T = THREE;
 const renderer = new T.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'low-power' });
@@ -514,7 +515,7 @@ canvas.style.cursor = 'grab';
 canvas.addEventListener('pointerdown', e => {
   if (e.button > 0) return;
   drag = { id: e.pointerId, x: e.clientX, t: performance.now(), moved: 0 };
-  spinVel = 0; homing = false;
+  spinVel = 0; homing = false; snapping = false;
   try { canvas.setPointerCapture(e.pointerId); } catch {}
   canvas.style.cursor = 'grabbing';
   run();
@@ -545,17 +546,99 @@ function turnStep(dt) {
     spin = Math.atan2(Math.sin(spin), Math.cos(spin));   // the short way back
     const w = TURN.home; spinVel += (-w * w * spin - 2 * w * spinVel) * dt; spin += spinVel * dt;
     if (Math.abs(spin) < 0.0005 && Math.abs(spinVel) < 0.001) { spin = 0; spinVel = 0; homing = false; }
+  } else if (filmOn() && (snapping || Math.abs(spinVel) < 0.6)) {   // the film has a video every 45 degrees: settle on the nearest
+    snapping = true;
+    const goal = Math.round(spin / QUARTER) * QUARTER, w = TURN.home;
+    spinVel += (w * w * (goal - spin) - 2 * w * spinVel) * dt; spin += spinVel * dt;
+    if (Math.abs(goal - spin) < 0.002 && Math.abs(spinVel) < 0.02) { spin = goal; spinVel = 0; snapping = false; }
   } else if (spinVel) {
     spin += spinVel * dt; spinVel *= Math.exp(-TURN.friction * dt);
     if (Math.abs(spinVel) < 0.002) spinVel = 0;
   }
+}
+const QUARTER = Math.PI / 4;
+const FILM_CAPTION = { idle: 'Standing still', walk: 'Walking', jog: 'Jogging' };
+let snapping = false;
+
+// ---------- The person on film: rendered in Blender ahead of time (man/), shown once it has loaded ----------
+// The person is made with MakeHuman and moves by Quaternius (both CC0, LICENSE-man.txt). For standing,
+// walking and jogging there is a looping video from every 45 degrees and a photo every 10 degrees for
+// turning, for the dark and the light page. While a finger turns him the photos show; when the turn ends,
+// the view settles on the nearest 45 degrees and that video plays on from the same moment. Until the
+// first video has loaded, or when one cannot load (offline, for example), the drawn walker shows instead.
+const FILM = { dir: 'man/', video: 45, photo: 10 };
+const filmBox = document.createElement('div'); filmBox.className = 'film'; filmBox.style.opacity = 0;
+const reels = [0, 1].map(() => {
+  const v = document.createElement('video');
+  v.muted = true; v.loop = true; v.playsInline = true; v.setAttribute('playsinline', ''); v.preload = 'auto'; v.className = 'off';
+  filmBox.append(v); return v;
+});
+const still = document.createElement('img'); still.alt = ''; still.className = 'off'; filmBox.append(still);
+canvas.after(filmBox);
+let reel = 0, filmUrl = '', filmMove = 'idle', playingMove = '', filmReady = false, filmBroken = false, filmShow = 0;
+const kept = {};   // the turning photos of a move, loaded once he has shown for a moment, so the first turn is smooth
+let filmSeen = 0;
+function keepPhotos() {
+  const key = pageTheme() + filmMove;
+  if (!kept[key]) kept[key] = Array.from({ length: 360 / FILM.photo }, (_, i) => { const p = new Image(); p.src = filmPhoto(filmMove, i * FILM.photo); return p; });
+}
+const pageTheme = () => document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+const deg = a => ((Math.round(a) % 360) + 360) % 360;
+const filmAngle = () => -spin * 180 / Math.PI;   // turning the view one way turns him the other way
+const filmVideo = (m, a) => `${FILM.dir}${pageTheme()}/${m}-${deg(Math.round(a / FILM.video) * FILM.video)}.mp4`;
+const filmPhoto = (m, a) => `${FILM.dir}${pageTheme()}/${m}-turn-${String(deg(Math.round(a / FILM.photo) * FILM.photo)).padStart(3, '0')}.webp`;
+function filmOn() { return mode === 'walk' && filmReady && !filmBroken; }
+function filmRate(kmh) {   // the steps keep pace with the speed
+  if (filmMove === 'walk') return Math.min(1.6, Math.max(0.7, kmh / 3.5));
+  if (filmMove === 'jog') return Math.min(1.3, Math.max(0.8, kmh / 10));
+  return 1;
+}
+// load a loop in the hidden video, start it where the old one was (same move) or at 0, then fade over
+function filmPlay(url, keepTime) {
+  if (url === filmUrl) return;
+  filmUrl = url;
+  const from = reels[reel], to = reels[1 - reel], t = keepTime ? from.currentTime : 0;
+  to.onloadeddata = () => {
+    if (filmUrl !== url) return;
+    try { to.currentTime = t % (to.duration || 1); } catch {}
+    to.classList.remove('off'); from.classList.add('off'); reel = 1 - reel;
+    setTimeout(() => from.pause(), 300);
+    filmReady = true;
+  };
+  to.onerror = () => { if (filmUrl === url) filmBroken = true; };   // the drawn walker comes back
+  to.src = url;
+}
+function filmStep(dt, kmh) {
+  const want = mode === 'walk' && !filmBroken;
+  // the move, with a little room either side so a speed near a limit does not flip it
+  const m = filmMove;
+  filmMove = kmh < (m === 'idle' ? 1 : 0.6) ? 'idle' : kmh > (m === 'jog' ? 7.6 : 8.2) ? 'jog' : 'walk';
+  const settled = !drag && !homing && !snapping && !spinVel && Math.abs(spin - Math.round(spin / QUARTER) * QUARTER) < 1e-6;
+  const live = reels[reel];
+  if (want && (settled || !filmReady)) {
+    filmPlay(filmVideo(filmMove, filmAngle()), playingMove === filmMove);
+    playingMove = filmMove;
+    if (filmReady && live.src.endsWith(filmUrl)) { still.classList.add('off'); if (live.paused && !holds.size) live.play().catch(() => {}); }
+  } else if (want) {
+    // turning: the photos, once they are there (the video waits where it was)
+    keepPhotos();
+    const u = filmPhoto(filmMove, filmAngle()); if (still.getAttribute('src') !== u) still.src = u;
+    if (still.complete && still.naturalWidth) { still.classList.remove('off'); live.pause(); }
+  }
+  live.playbackRate = filmRate(kmh);
+  filmShow += ((filmOn() ? 1 : 0) - filmShow) * Math.min(1, dt * 5);
+  if (filmShow < 0.01) { filmShow = 0; for (const v of reels) v.pause(); }
+  if (filmShow > 0.995) filmShow = 1;
+  filmBox.style.opacity = filmShow;
+  // about 180 KB per move, only after he has shown for 1.5 seconds (not for a quick look)
+  if (filmShow === 1) { filmSeen += dt; if (filmSeen > 1.5) keepPhotos(); } else filmSeen = 0;
 }
 
 // Drawing stops while the stage is out of view, the HUD covers it, or the 3D ride is off.
 const holds = new Set();
 let raf = 0, last = 0, start = performance.now(), slow = 0, counted = 0;
 function run() { if (!raf && !holds.size) { last = performance.now(); raf = requestAnimationFrame(frame); } }
-function hold(reason, on) { if (on) holds.add(reason); else holds.delete(reason); run(); }
+function hold(reason, on) { if (on) holds.add(reason); else holds.delete(reason); if (holds.size) for (const v of reels) v.pause(); run(); }
 new IntersectionObserver(e => hold('unseen', !e[e.length - 1].isIntersecting)).observe(stage);
 
 const fadeTo = (m, goal, dt) => { m.opacity += (goal - m.opacity) * Math.min(1, dt * 3); };
@@ -577,6 +660,8 @@ function frame(now) {
     r.obj.position.copy(FWD).multiplyScalar(r.place); if (name === 'plane') r.obj.position.y = PLANE_Y;
     r.obj.visible = on || r.place < r.away * 0.92;
   }
+  filmStep(dt, kmh);
+  if (filmShow === 1) walker.visible = false;   // the film covers him
   const R = RIDES[mode];
   for (const k of Object.keys(view)) view[k] += (R.shot[k] - view[k]) * Math.min(1, dt * 2.2);
   turnStep(dt);
@@ -627,8 +712,8 @@ function frame(now) {
     const near = Math.min(1, Math.max(0, (c.position.distanceTo(camera.position) - 16) / 14));
     u.mat.opacity = cloudMat.opacity * near; c.visible = u.mat.opacity > 0.01;
   }
-  const text = R.caption(kmh, ms); if (text !== shownCaption) caption.textContent = shownCaption = text;
-  renderer.render(scene, camera);
+  const text = filmOn() ? FILM_CAPTION[filmMove] : R.caption(kmh, ms); if (text !== shownCaption) caption.textContent = shownCaption = text;
+  if (filmShow < 1) renderer.render(scene, camera);   // nothing to draw while the film covers the stage
 }
 
 applyTheme();
@@ -655,6 +740,7 @@ return {
   },
   get mode() { return mode; },
   get spin() { return spin; },
+  get film() { return { ready: filmReady, broken: filmBroken, move: filmMove, url: filmUrl, show: filmShow, snapping, photo: !still.classList.contains('off') }; },
   turn(a) { spin = a; spinVel = 0; homing = false; },   // for screenshots
 };
 };
