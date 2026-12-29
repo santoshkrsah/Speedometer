@@ -1,6 +1,6 @@
 # Speedometer
 
-**Live (test site):** <https://tools.infy.click/Speedometer/>
+**Live (test site):** <https://tools.infy.click/Speedometer/> · [How to use it](https://tools.infy.click/help.html#Speedometer)
 
 GPS speedometer that runs in the browser: live speed, top speed, average while
 moving, distance, trip time, a speed alert and a mirrored HUD view for the
