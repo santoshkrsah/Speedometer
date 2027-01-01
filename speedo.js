@@ -103,7 +103,11 @@ function drawLimit() {
 // ---- Smooth number ----
 // The shown speed follows the real one on a spring, so it glides instead of jumping. Every digit
 // is a wheel of 0-9 that rolls on its own spring, up when the speed rises and down when it falls.
+// GPS gives one reading a second, so after each reading the shown speed goes on the way the speed
+// was going (`rate`) for up to `LOOK` ms: it keeps moving until the next reading instead of
+// stopping, and stays closer to the real speed. The owner chose this (sample B2, January 2027).
 const SPRING = { number: 6, wheel: 8 };  // higher follows faster; both settle without overshoot
+const LOOK = 1000;
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
 function wheels(el) {
@@ -173,23 +177,32 @@ function wheels(el) {
   };
 }
 
-const smooth = { target: 0, x: 0, vel: 0, scale: 0, scaleVel: 0, last: 0, frame: 0, rolls: [wheels($('speed')), wheels($('hudSpeed'))] };
+const smooth = { target: 0, rate: 0, readAt: 0, x: 0, vel: 0, scale: 0, scaleVel: 0, last: 0, frame: 0, rolls: [wheels($('speed')), wheels($('hudSpeed'))] };
 
 function glide(target, snap) {
   smooth.target = target;
-  if (snap || calm.matches || !smooth.scale) { smooth.x = target; smooth.vel = 0; smooth.scale = dialMax; smooth.scaleVel = 0; snap = true; }
+  if (snap || calm.matches || !smooth.scale) { smooth.rate = 0; smooth.x = target; smooth.vel = 0; smooth.scale = dialMax; smooth.scaleVel = 0; snap = true; }
   if (snap) { paint(true); return; }
   if (!smooth.frame) { smooth.last = performance.now(); smooth.frame = requestAnimationFrame(step); }
+}
+
+// Where the shown speed heads at time t: the last reading, moved on along its trend for up to LOOK ms.
+function goalAt(t) {
+  if (smooth.target <= 0 || !smooth.rate || calm.matches) return smooth.target;
+  const ahead = smooth.rate * unit().perMs * Math.min(LOOK, Math.max(0, t - smooth.readAt)) / 1000;
+  return Math.max(0, smooth.target + ahead);
 }
 
 function step(now) {
   smooth.frame = 0;
   let left = Math.min(1, (now - smooth.last) / 1000);  // a hidden tab pauses frames; do not jump far
+  let t = now - left * 1000;
   smooth.last = now;
   const w = SPRING.number;
   while (left > 0) {
     const dt = Math.min(0.016, left);
-    smooth.vel += (w * w * (smooth.target - smooth.x) - 2 * w * smooth.vel) * dt;
+    t += dt * 1000;
+    smooth.vel += (w * w * (goalAt(t) - smooth.x) - 2 * w * smooth.vel) * dt;
     smooth.x += smooth.vel * dt;
     // a new dial (200 to 400) glides too, so the arc moves to its new place instead of jumping
     smooth.scaleVel += (w * w * (dialMax - smooth.scale) - 2 * w * smooth.scaleVel) * dt;
@@ -197,8 +210,9 @@ function step(now) {
     for (const r of smooth.rolls) r.tick(dt);
     left -= dt;
   }
-  const settled = Math.abs(smooth.target - smooth.x) < 0.01 && Math.abs(smooth.vel) < 0.01 && Math.abs(dialMax - smooth.scale) < 0.05;
-  if (settled) { smooth.x = smooth.target; smooth.vel = 0; smooth.scale = dialMax; smooth.scaleVel = 0; }
+  const goal = goalAt(now), trending = goal !== goalAt(now + LOOK);
+  const settled = !trending && Math.abs(goal - smooth.x) < 0.01 && Math.abs(smooth.vel) < 0.01 && Math.abs(dialMax - smooth.scale) < 0.05;
+  if (settled) { smooth.x = goal; smooth.vel = 0; smooth.scale = dialMax; smooth.scaleVel = 0; }
   if (paint(false) || !settled) smooth.frame = requestAnimationFrame(step);
 }
 
@@ -315,6 +329,10 @@ function onFix(p) {
     }
     anchor = cur;
   }
+  // how fast the speed is changing (m/s each second), a little smoothed, for the shown number's trend
+  const secs = prev && !gapped ? (cur.t - prev.t) / 1000 : 0;
+  smooth.rate = v > 0 && secs >= 0.2 && secs <= 3 ? 0.6 * (v - speed) / secs + 0.4 * smooth.rate : 0;
+  smooth.readAt = now;
   prev = cur;
   speed = v;
   showSpeed(); showTrip(); save();
@@ -371,7 +389,7 @@ function start() {
   unlockSound();
   message('');
   gps('look', 'Looking for GPS…');
-  anchor = prev = null; recent = []; lastFix = 0; speed = 0;
+  anchor = prev = null; recent = []; lastFix = 0; speed = 0; smooth.rate = 0;
   watch = navigator.geolocation.watchPosition(onFix, onError, { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
   listenMotion();
   runStart = Date.now();
