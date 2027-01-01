@@ -16,7 +16,7 @@ const GPS = {
   moving: 2,      // m/s; without readings, a last speed under this (about 7 km/h) becomes 0
   sure: 3,        // m/s; a slower speed (about 11 km/h) counts only when the position really moved
   drift: 5,       // m; ...more than this, and more than the GPS accuracy, within the last 5 seconds
-  gap: 10000,     // ms; a longer break (screen was off) is not counted
+  gap: 10000,     // ms; after a longer break (screen off, tunnel, phone quiet at a red light) the straight line is counted
   jump: 150,      // m/s; a position that moves faster than this is a GPS jump
   fastest: 350,   // m/s (1260 km/h); the phone's own speed counts up to this, so a plane shows its real speed
 };
@@ -46,6 +46,7 @@ const save = () => { try { localStorage.setItem('speedo', JSON.stringify({ ...st
 let watch = null;       // id from watchPosition while running
 let speed = 0;          // current speed in m/s
 let anchor = null;      // last point that counted for the distance
+let brokeAt = 0;        // time of the first reading after a break, until the break's distance is counted
 let prev = null;        // last reading
 let recent = [];        // readings of the last few seconds, for phones that give no speed
 let lastFix = 0;        // performance.now() of the last reading
@@ -317,17 +318,27 @@ function onFix(p) {
   if (v > (own ? GPS.fastest : GPS.jump)) v = speed;
   const fastest = Math.max(GPS.jump, own ? v * 1.5 : 0);   // how fast a position may move and still count
 
-  // Distance and top speed only count good enough readings.
-  if (!anchor || gapped || c.accuracy > GPS.fair) {
-    if (!anchor || gapped) anchor = cur;
-  } else if (v > 0) {
-    const d = distance(anchor, cur), secs = (cur.t - prev.t) / 1000;
-    if (d / Math.max((cur.t - anchor.t) / 1000, 1) <= fastest) {
-      state.trip.dist += d;
-      state.trip.moving += Math.min(Math.max(secs, 0), 5);
-      state.trip.max = Math.max(state.trip.max, v);
+  // Distance and top speed only count good enough readings. After a break with no readings (the
+  // screen was off, a tunnel, or a phone that stops sending while you stand at a red light) the
+  // straight line from the last counted point is added: a road that bends is a little longer, but
+  // leaving the break out made the distance clearly too short. It counts only when it is believable:
+  // a good reading (for the first 15 s after the break), moved further than the GPS error, and no
+  // faster than a GPS jump.
+  if (gapped) brokeAt = cur.t;
+  const need = brokeAt && cur.t - brokeAt < 15000 ? GPS.good : GPS.fair;
+  if (!anchor) anchor = cur;
+  else if (c.accuracy <= need) {
+    const d = distance(anchor, cur), took = Math.max((cur.t - anchor.t) / 1000, 1);
+    if (v > 0 || (brokeAt && d > anchor.acc + cur.acc)) {
+      if (d / took <= fastest) {
+        state.trip.dist += d;
+        // moving time: over a break, the time the distance takes at the speed around it
+        state.trip.moving += brokeAt ? d / Math.max(speed, v, d / took, GPS.sure) : Math.min(Math.max((cur.t - prev.t) / 1000, 0), 5);
+        state.trip.max = Math.max(state.trip.max, v);
+      }
+      anchor = cur;
+      brokeAt = 0;
     }
-    anchor = cur;
   }
   // how fast the speed is changing (m/s each second), a little smoothed, for the shown number's trend
   const secs = prev && !gapped ? (cur.t - prev.t) / 1000 : 0;
@@ -389,7 +400,7 @@ function start() {
   unlockSound();
   message('');
   gps('look', 'Looking for GPS…');
-  anchor = prev = null; recent = []; lastFix = 0; speed = 0; smooth.rate = 0;
+  anchor = prev = null; brokeAt = 0; recent = []; lastFix = 0; speed = 0; smooth.rate = 0;
   watch = navigator.geolocation.watchPosition(onFix, onError, { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
   listenMotion();
   runStart = Date.now();
